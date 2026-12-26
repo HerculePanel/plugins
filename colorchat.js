@@ -1,5 +1,6 @@
-// colorchat.js — robust Frida hook for LAC Linux server
-// Attaches to GameAssembly.so, logs strings, tries to color short names.
+// colorchat.js — safe diagnostic + color for LAC Linux
+// Only hooks addresses that look like real code. Logs everything.
+// Uses in-place string edit (il2cpp_string_new is broken on this Frida).
 
 'use strict';
 
@@ -15,7 +16,6 @@ function wrap(s) {
   return "<color=" + pickColor(s) + ">" + s + "</color>";
 }
 
-let stringNew = null;
 let targetBase = null;
 let attempts = 0;
 
@@ -28,27 +28,20 @@ function listModules() {
 }
 
 function findTarget() {
-  let m = Process.findModuleByName("GameAssembly.so");
-  if (m) return m;
-  const all = Process.enumerateModules();
-  for (const mod of all) {
-    if (mod.name.toLowerCase().includes("gameassembly")) return mod;
-  }
-  return null;
+  return Process.findModuleByName("GameAssembly.so");
 }
 
-function setupStringNew() {
+function looksLikeCode(addr) {
   try {
-    const exp = Module.findExportByName("GameAssembly.so", "il2cpp_string_new");
-    if (!exp || exp.isNull()) {
-      console.log("[-] il2cpp_string_new not exported");
-      return;
-    }
-    stringNew = new NativeFunction(exp, "pointer", ["pointer"]);
-    console.log("[+] il2cpp_string_new: " + exp);
+    const b0 = addr.readU8();
+    const b1 = addr.add(1).readU8();
+    // common x64 prologues: push rbp (55), mov rbp,rsp (48 89 e5), etc.
+    if (b0 === 0x55) return true;                 // push rbp
+    if (b0 === 0x48 && (b1 === 0x89 || b1 === 0x83)) return true;
+    if (b0 === 0x41 || b0 === 0x53 || b0 === 0x56) return true; // push rXX
+    return false;
   } catch (e) {
-    console.log("[-] string_new setup failed: " + e);
-    stringNew = null;
+    return false;
   }
 }
 
@@ -56,7 +49,7 @@ function readStr(p) {
   if (!p || p.isNull()) return null;
   try {
     const len = p.add(0x10).readS32();
-    if (len < 1 || len > 512) return null;
+    if (len < 1 || len > 256) return null;
     const s = p.add(0x14).readUtf16String(len);
     if (!s || s.length !== len) return null;
     return s;
@@ -70,38 +63,30 @@ function tryColor(args, idx, label) {
     console.log("[str] " + label + " arg" + idx + " = \"" + raw + "\"");
     if (raw.length > 32 || raw.includes(" ") || raw.includes("<")) return;
     const colored = wrap(raw);
-    if (stringNew) {
-      try {
-        const ns = stringNew(Memory.allocUtf8String(colored));
-        if (ns && !ns.isNull()) {
-          args[idx] = ns;
-          console.log("[+] colored " + label + " arg" + idx + " via string_new");
-          return;
-        }
-      } catch (e) {
-        console.log("[-] string_new call failed: " + e);
-      }
-    }
-    // in-place fallback
     const p = args[idx];
-    if (colored.length <= raw.length + 48) {
+    // only rewrite if the new string fits in the existing buffer + a little
+    if (colored.length <= raw.length + 32) {
       p.add(0x10).writeS32(colored.length);
       p.add(0x14).writeUtf16String(colored);
-      console.log("[+] colored " + label + " arg" + idx + " in-place");
+      console.log("[+] colored " + label + " arg" + idx);
     }
   } catch (e) {
-    console.log("[-] tryColor failed: " + e);
+    console.log("[-] tryColor: " + e);
   }
 }
 
 function hook(rva, label) {
   if (!targetBase) return;
   const addr = targetBase.add(rva);
+  if (!looksLikeCode(addr)) {
+    console.log("[-] skip " + label + " @ " + addr + " (not code)");
+    return;
+  }
   try {
     Interceptor.attach(addr, {
       onEnter(args) {
         console.log("[>] " + label + " entered");
-        for (let i = 0; i <= 5; i++) tryColor(args, i, label);
+        for (let i = 0; i <= 4; i++) tryColor(args, i, label);
       }
     });
     console.log("[+] hooked " + label + " @ " + addr);
@@ -117,22 +102,20 @@ function go() {
 
   const mod = findTarget();
   if (!mod) {
-    console.log("[-] GameAssembly.so not loaded yet");
-    if (attempts < 20) setTimeout(go, 2000);
+    console.log("[-] GameAssembly.so not loaded");
+    if (attempts < 15) setTimeout(go, 2000);
     return;
   }
 
   console.log("[+] using " + mod.name + " base=" + mod.base);
   targetBase = mod.base;
-  setupStringNew();
 
-  // RVAs from earlier v2.0.1 dump — may be wrong
+  // only the ones that previously looked valid
   hook(0x1AA3F70, "BroadcastChat");
   hook(0x1AA1700, "CmdSendChat");
-  hook(0x1AA17C0, "ServerHandleChat");
   hook(0x1AA4460, "SafeChatToken");
 
-  console.log("[*] hooks ready — send a chat");
+  console.log("[*] ready — send a chat and watch for [>] lines");
 }
 
 setTimeout(go, 500);
