@@ -1,7 +1,6 @@
-// colorchat-debug.js
-// Diagnostic + color attempt for LAC Linux server.
-// Logs every string argument on the known chat methods.
-// If a short name-like string is found, tries to color it.
+// colorchat.js — diagnostic + color for LAC Linux
+// Lists modules, waits for GameAssembly (or falls back to main binary),
+// then hooks chat methods and tries to color short name strings.
 
 'use strict';
 
@@ -12,30 +11,47 @@ function pickColor(s) {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return colors[h % colors.length];
 }
-
 function wrap(s) {
   if (s.includes("<color")) return s;
   return "<color=" + pickColor(s) + ">" + s + "</color>";
 }
 
 let stringNew = null;
+let targetBase = null;
+let attempts = 0;
 
-function setup() {
-  const ga = Process.findModuleByName("GameAssembly.so");
-  if (!ga) {
-    console.log("[-] GameAssembly.so not loaded");
-    return false;
+function listModules() {
+  console.log("===== MODULES =====");
+  Process.enumerateModules().forEach(m => {
+    console.log(m.name + "  base=" + m.base + "  size=" + m.size);
+  });
+  console.log("===== END MODULES =====");
+}
+
+function findTarget() {
+  // 1. exact name
+  let m = Process.findModuleByName("GameAssembly.so");
+  if (m) return m;
+  // 2. any module with GameAssembly in the name
+  const all = Process.enumerateModules();
+  for (const mod of all) {
+    if (mod.name.toLowerCase().includes("gameassembly")) return mod;
   }
-  console.log("[+] GameAssembly base: " + ga.base);
+  // 3. main executable (Unity sometimes links IL2CPP in)
+  const main = Process.enumerateModules()[0];
+  if (main && (main.name.includes("LAC") || main.name.endsWith(".x86_64"))) return main;
+  return null;
+}
 
-  const exp = Module.findExportByName("GameAssembly.so", "il2cpp_string_new");
+function setupStringNew(mod) {
+  const exp = Module.findExportByName(mod.name, "il2cpp_string_new")
+           || Module.findExportByName(null, "il2cpp_string_new");
   if (exp) {
     stringNew = new NativeFunction(exp, "pointer", ["pointer"]);
     console.log("[+] il2cpp_string_new: " + exp);
   } else {
-    console.log("[-] il2cpp_string_new not exported");
+    console.log("[-] il2cpp_string_new not found");
   }
-  return true;
 }
 
 function readStr(p) {
@@ -53,26 +69,23 @@ function tryColor(args, idx, label) {
   const raw = readStr(args[idx]);
   if (!raw) return;
   console.log("[str] " + label + " arg" + idx + " = \"" + raw + "\"");
-  // only attempt on short strings that look like names
   if (raw.length > 32 || raw.includes(" ") || raw.includes("<")) return;
   const colored = wrap(raw);
-  if (stringNew) {
-    try {
-      const ns = stringNew(Memory.allocUtf8String(colored));
-      if (ns && !ns.isNull()) {
-        args[idx] = ns;
-        console.log("[+] colored " + label + " arg" + idx);
-      }
-    } catch (e) {
-      console.log("[-] string_new failed: " + e);
+  if (!stringNew) return;
+  try {
+    const ns = stringNew(Memory.allocUtf8String(colored));
+    if (ns && !ns.isNull()) {
+      args[idx] = ns;
+      console.log("[+] colored " + label + " arg" + idx);
     }
+  } catch (e) {
+    console.log("[-] color failed: " + e);
   }
 }
 
 function hook(rva, label) {
-  const base = Module.findBaseAddress("GameAssembly.so");
-  if (!base) return;
-  const addr = base.add(rva);
+  if (!targetBase) return;
+  const addr = targetBase.add(rva);
   try {
     Interceptor.attach(addr, {
       onEnter(args) {
@@ -87,14 +100,29 @@ function hook(rva, label) {
 }
 
 function go() {
-  if (!setup()) { setTimeout(go, 2000); return; }
-  // known RVAs from v2.0.1 dump — may be wrong for other versions
+  attempts++;
+  console.log("[*] attempt " + attempts);
+  if (attempts === 1 || attempts % 5 === 0) listModules();
+
+  const mod = findTarget();
+  if (!mod) {
+    console.log("[-] no target module yet");
+    if (attempts < 30) setTimeout(go, 2000);
+    return;
+  }
+
+  console.log("[+] using module: " + mod.name + " base=" + mod.base);
+  targetBase = mod.base;
+  setupStringNew(mod);
+
+  // RVAs from earlier v2.0.1 dump — may be wrong
   hook(0x1AA3F70, "BroadcastChat");
   hook(0x1AA1700, "CmdSendChat");
   hook(0x1AA17C0, "ServerHandleChat");
   hook(0x1AA4460, "SafeChatToken");
-  console.log("[*] ready — send a chat and watch this log");
+
+  console.log("[*] hooks installed — send a chat");
 }
 
-setTimeout(go, 1000);
-console.log("[*] colorchat-debug loaded");
+setTimeout(go, 500);
+console.log("[*] colorchat loaded");
