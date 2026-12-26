@@ -1,124 +1,83 @@
-// colorchat.js — robust Frida hook for LAC Linux server
-// Colors player names in chat using <color=#RRGGBB>
-// Logs everything so you can see if hooks fire.
+// colorchat-debug.js
+// Diagnostic + color attempt for LAC Linux server.
+// Logs every string argument on the known chat methods.
+// If a short name-like string is found, tries to color it.
 
 'use strict';
 
-const colors = [
-  "#ff4d4d", "#ff8c1a", "#ffd633", "#66ff66",
-  "#33ccff", "#9966ff", "#ff66cc", "#00e6ac",
-  "#ff6666", "#66b3ff", "#ffb366", "#ffffff"
-];
+const colors = ["#ff4d4d","#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac"];
 
-function pickColor(name) {
+function pickColor(s) {
   let h = 0;
-  const s = String(name || "");
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return colors[h % colors.length];
 }
 
-function wrapName(name) {
-  const n = String(name || "Player");
-  if (n.includes("<color")) return n;
-  return "<color=" + pickColor(n) + ">" + n + "</color>";
+function wrap(s) {
+  if (s.includes("<color")) return s;
+  return "<color=" + pickColor(s) + ">" + s + "</color>";
 }
 
-// Resolve IL2CPP helpers
-let il2cpp_string_new = null;
-let il2cpp_string_chars = null;
+let stringNew = null;
 
-function resolveIl2Cpp() {
+function setup() {
   const ga = Process.findModuleByName("GameAssembly.so");
   if (!ga) {
-    console.log("[-] GameAssembly.so not found");
+    console.log("[-] GameAssembly.so not loaded");
     return false;
   }
-  // common export names
-  const candidates = [
-    "il2cpp_string_new",
-    "il2cpp_string_new_utf16",
-    "il2cpp_string_new_len"
-  ];
-  for (const name of candidates) {
-    const p = Module.findExportByName("GameAssembly.so", name);
-    if (p) {
-      il2cpp_string_new = new NativeFunction(p, "pointer", ["pointer"]);
-      console.log("[+] found " + name + " at " + p);
-      break;
-    }
-  }
-  if (!il2cpp_string_new) {
-    console.log("[-] il2cpp_string_new not exported — will try raw buffer edit");
+  console.log("[+] GameAssembly base: " + ga.base);
+
+  const exp = Module.findExportByName("GameAssembly.so", "il2cpp_string_new");
+  if (exp) {
+    stringNew = new NativeFunction(exp, "pointer", ["pointer"]);
+    console.log("[+] il2cpp_string_new: " + exp);
+  } else {
+    console.log("[-] il2cpp_string_new not exported");
   }
   return true;
 }
 
-function makeIl2CppString(jsStr) {
-  if (!il2cpp_string_new) return null;
-  try {
-    const cstr = Memory.allocUtf8String(jsStr);
-    return il2cpp_string_new(cstr);
-  } catch (e) {
-    console.log("[-] string_new failed: " + e);
-    return null;
-  }
-}
-
-function readIl2CppString(p) {
-  if (p.isNull()) return null;
+function readStr(p) {
+  if (!p || p.isNull()) return null;
   try {
     const len = p.add(0x10).readS32();
-    if (len <= 0 || len > 1024) return null;
-    return p.add(0x14).readUtf16String(len);
-  } catch (e) {
-    return null;
+    if (len < 1 || len > 512) return null;
+    const s = p.add(0x14).readUtf16String(len);
+    if (!s || s.length !== len) return null;
+    return s;
+  } catch (e) { return null; }
+}
+
+function tryColor(args, idx, label) {
+  const raw = readStr(args[idx]);
+  if (!raw) return;
+  console.log("[str] " + label + " arg" + idx + " = \"" + raw + "\"");
+  // only attempt on short strings that look like names
+  if (raw.length > 32 || raw.includes(" ") || raw.includes("<")) return;
+  const colored = wrap(raw);
+  if (stringNew) {
+    try {
+      const ns = stringNew(Memory.allocUtf8String(colored));
+      if (ns && !ns.isNull()) {
+        args[idx] = ns;
+        console.log("[+] colored " + label + " arg" + idx);
+      }
+    } catch (e) {
+      console.log("[-] string_new failed: " + e);
+    }
   }
 }
 
-function tryReplaceArg(args, idx, label) {
-  try {
-    const p = args[idx];
-    if (p.isNull()) return false;
-    const raw = readIl2CppString(p);
-    if (!raw) return false;
-    // only touch short name-like strings that aren't already colored
-    if (raw.length > 48 || raw.includes("<color") || raw.includes("\n")) return false;
-    const colored = wrapName(raw);
-    console.log("[*] " + label + " arg" + idx + ": \"" + raw + "\" -> \"" + colored + "\"");
-    const ns = makeIl2CppString(colored);
-    if (ns && !ns.isNull()) {
-      args[idx] = ns;
-      console.log("[+] replaced via il2cpp_string_new");
-      return true;
-    }
-    // fallback: in-place if it fits
-    if (colored.length <= raw.length + 32) {
-      p.add(0x10).writeS32(colored.length);
-      p.add(0x14).writeUtf16String(colored);
-      console.log("[+] replaced in-place");
-      return true;
-    }
-  } catch (e) {
-    console.log("[-] replace arg" + idx + " failed: " + e);
-  }
-  return false;
-}
-
-function hookAt(rva, label) {
+function hook(rva, label) {
   const base = Module.findBaseAddress("GameAssembly.so");
-  if (!base) {
-    console.log("[-] no GameAssembly base");
-    return;
-  }
+  if (!base) return;
   const addr = base.add(rva);
   try {
     Interceptor.attach(addr, {
       onEnter(args) {
-        console.log("[>] " + label + " called");
-        // try first few args (this, name, message, etc.)
-        for (let i = 1; i <= 4; i++) {
-          if (tryReplaceArg(args, i, label)) break;
-        }
+        console.log("[>] " + label + " entered");
+        for (let i = 0; i <= 5; i++) tryColor(args, i, label);
       }
     });
     console.log("[+] hooked " + label + " @ " + addr);
@@ -127,17 +86,15 @@ function hookAt(rva, label) {
   }
 }
 
-function start() {
-  if (!resolveIl2Cpp()) {
-    setTimeout(start, 2000);
-    return;
-  }
-  // RVAs from earlier dump (v2.0.1). Change if your version differs.
-  hookAt(0x1AA3F70, "BroadcastChat");
-  hookAt(0x1AA1700, "CmdSendChat");
-  hookAt(0x1AA17C0, "ServerHandleChat");
-  console.log("[*] colorchat ready — send a chat message and watch the log");
+function go() {
+  if (!setup()) { setTimeout(go, 2000); return; }
+  // known RVAs from v2.0.1 dump — may be wrong for other versions
+  hook(0x1AA3F70, "BroadcastChat");
+  hook(0x1AA1700, "CmdSendChat");
+  hook(0x1AA17C0, "ServerHandleChat");
+  hook(0x1AA4460, "SafeChatToken");
+  console.log("[*] ready — send a chat and watch this log");
 }
 
-setTimeout(start, 1500);
-console.log("[*] colorchat.js loaded");
+setTimeout(go, 1000);
+console.log("[*] colorchat-debug loaded");
