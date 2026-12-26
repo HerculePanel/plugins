@@ -1,6 +1,5 @@
-// colorchat.js — diagnostic + color for LAC Linux
-// Lists modules, waits for GameAssembly (or falls back to main binary),
-// then hooks chat methods and tries to color short name strings.
+// colorchat.js — robust Frida hook for LAC Linux server
+// Attaches to GameAssembly.so, logs strings, tries to color short names.
 
 'use strict';
 
@@ -29,28 +28,27 @@ function listModules() {
 }
 
 function findTarget() {
-  // 1. exact name
   let m = Process.findModuleByName("GameAssembly.so");
   if (m) return m;
-  // 2. any module with GameAssembly in the name
   const all = Process.enumerateModules();
   for (const mod of all) {
     if (mod.name.toLowerCase().includes("gameassembly")) return mod;
   }
-  // 3. main executable (Unity sometimes links IL2CPP in)
-  const main = Process.enumerateModules()[0];
-  if (main && (main.name.includes("LAC") || main.name.endsWith(".x86_64"))) return main;
   return null;
 }
 
-function setupStringNew(mod) {
-  const exp = Module.findExportByName(mod.name, "il2cpp_string_new")
-           || Module.findExportByName(null, "il2cpp_string_new");
-  if (exp) {
+function setupStringNew() {
+  try {
+    const exp = Module.findExportByName("GameAssembly.so", "il2cpp_string_new");
+    if (!exp || exp.isNull()) {
+      console.log("[-] il2cpp_string_new not exported");
+      return;
+    }
     stringNew = new NativeFunction(exp, "pointer", ["pointer"]);
     console.log("[+] il2cpp_string_new: " + exp);
-  } else {
-    console.log("[-] il2cpp_string_new not found");
+  } catch (e) {
+    console.log("[-] string_new setup failed: " + e);
+    stringNew = null;
   }
 }
 
@@ -66,20 +64,33 @@ function readStr(p) {
 }
 
 function tryColor(args, idx, label) {
-  const raw = readStr(args[idx]);
-  if (!raw) return;
-  console.log("[str] " + label + " arg" + idx + " = \"" + raw + "\"");
-  if (raw.length > 32 || raw.includes(" ") || raw.includes("<")) return;
-  const colored = wrap(raw);
-  if (!stringNew) return;
   try {
-    const ns = stringNew(Memory.allocUtf8String(colored));
-    if (ns && !ns.isNull()) {
-      args[idx] = ns;
-      console.log("[+] colored " + label + " arg" + idx);
+    const raw = readStr(args[idx]);
+    if (!raw) return;
+    console.log("[str] " + label + " arg" + idx + " = \"" + raw + "\"");
+    if (raw.length > 32 || raw.includes(" ") || raw.includes("<")) return;
+    const colored = wrap(raw);
+    if (stringNew) {
+      try {
+        const ns = stringNew(Memory.allocUtf8String(colored));
+        if (ns && !ns.isNull()) {
+          args[idx] = ns;
+          console.log("[+] colored " + label + " arg" + idx + " via string_new");
+          return;
+        }
+      } catch (e) {
+        console.log("[-] string_new call failed: " + e);
+      }
+    }
+    // in-place fallback
+    const p = args[idx];
+    if (colored.length <= raw.length + 48) {
+      p.add(0x10).writeS32(colored.length);
+      p.add(0x14).writeUtf16String(colored);
+      console.log("[+] colored " + label + " arg" + idx + " in-place");
     }
   } catch (e) {
-    console.log("[-] color failed: " + e);
+    console.log("[-] tryColor failed: " + e);
   }
 }
 
@@ -102,18 +113,18 @@ function hook(rva, label) {
 function go() {
   attempts++;
   console.log("[*] attempt " + attempts);
-  if (attempts === 1 || attempts % 5 === 0) listModules();
+  if (attempts === 1) listModules();
 
   const mod = findTarget();
   if (!mod) {
-    console.log("[-] no target module yet");
-    if (attempts < 30) setTimeout(go, 2000);
+    console.log("[-] GameAssembly.so not loaded yet");
+    if (attempts < 20) setTimeout(go, 2000);
     return;
   }
 
-  console.log("[+] using module: " + mod.name + " base=" + mod.base);
+  console.log("[+] using " + mod.name + " base=" + mod.base);
   targetBase = mod.base;
-  setupStringNew(mod);
+  setupStringNew();
 
   // RVAs from earlier v2.0.1 dump — may be wrong
   hook(0x1AA3F70, "BroadcastChat");
@@ -121,7 +132,7 @@ function go() {
   hook(0x1AA17C0, "ServerHandleChat");
   hook(0x1AA4460, "SafeChatToken");
 
-  console.log("[*] hooks installed — send a chat");
+  console.log("[*] hooks ready — send a chat");
 }
 
 setTimeout(go, 500);
