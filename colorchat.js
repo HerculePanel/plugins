@@ -1,15 +1,19 @@
-// colorchat.js — name always red, message random color
+// colorchat.js — stable name color per player, random message color
 // Commands starting with / are left alone.
 // Instance methods: args[0] = this
 
 'use strict';
 
-const msgColors = ["#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac"];
-function pickColor(s) {
+const nameColors = ["#ff4d4d","#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac","#ff66ff","#80ff80"];
+const msgColors  = ["#ffb366","#fff099","#b3ffb3","#99e6ff","#d1b3ff","#ffb3e6","#80ffe6","#ffe6b3"];
+
+function hash(s) {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return msgColors[h % msgColors.length];
+  return h;
 }
+function nameColor(s) { return nameColors[hash(s) % nameColors.length]; }
+function msgColor(s)  { return msgColors[hash(s) % msgColors.length]; }
 
 let stringNew = null;
 
@@ -64,15 +68,7 @@ function replaceArg(args, idx, newText) {
   return false;
 }
 
-function logArgs(args) {
-  for (let i = 0; i <= 5; i++) {
-    const s = readStr(args[i]);
-    if (s) console.log("  arg" + i + " = \"" + s + "\"");
-  }
-}
-
 function tryFormatChat(args, label) {
-  logArgs(args);
   const name = readStr(args[1]);
   const msg = readStr(args[2]);
 
@@ -80,24 +76,19 @@ function tryFormatChat(args, label) {
     console.log("[cmd] " + label + " skipped");
     return;
   }
-
-  if (!name || !msg) {
-    console.log("[-] " + label + " missing name or msg");
-    return;
-  }
+  if (!name || !msg) return;
 
   const plainName = name.replace(/<[^>]+>/g, "");
   if (!plainName || plainName.length > 40) return;
 
-  const redName = "<color=#ff0000>" + plainName + "</color>";
-  const coloredMsg = msg.includes("<color") ? msg : ("<color=" + pickColor(msg) + ">" + msg + "</color>");
+  const coloredName = "<color=" + nameColor(plainName) + ">" + plainName + "</color>";
+  const coloredMsg  = msg.includes("<color") ? msg : ("<color=" + msgColor(msg) + ">" + msg + "</color>");
 
-  if (replaceArg(args, 1, redName)) console.log("[+] name -> red");
+  if (replaceArg(args, 1, coloredName)) console.log("[+] name colored");
   if (replaceArg(args, 2, coloredMsg)) console.log("[+] msg colored");
 }
 
 function tryFormatBroadcast(args, label) {
-  logArgs(args);
   const text = readStr(args[1]);
   if (!text) return;
   if (isCommand(text)) {
@@ -108,18 +99,15 @@ function tryFormatBroadcast(args, label) {
     const colon = text.indexOf(": ");
     const name = text.slice(0, colon).replace(/<[^>]+>/g, "");
     const msg = text.slice(colon + 2);
-    if (isCommand(msg)) {
-      console.log("[cmd] " + label + " skipped (broadcast)");
-      return;
-    }
+    if (isCommand(msg)) return;
     if (name && name.length <= 40) {
-      const formatted = "<color=#ff0000>" + name + "</color>: <color=" + pickColor(msg) + ">" + msg + "</color>";
+      const formatted = "<color=" + nameColor(name) + ">" + name + "</color>: <color=" + msgColor(msg) + ">" + msg + "</color>";
       if (replaceArg(args, 1, formatted)) console.log("[+] broadcast formatted");
       return;
     }
   }
   if (!text.includes("<color")) {
-    if (replaceArg(args, 1, "<color=" + pickColor(text) + ">" + text + "</color>")) {
+    if (replaceArg(args, 1, "<color=" + msgColor(text) + ">" + text + "</color>")) {
       console.log("[+] broadcast plain colored");
     }
   }
@@ -130,7 +118,6 @@ function hook(base, rva, label, kind) {
   try {
     Interceptor.attach(addr, {
       onEnter(args) {
-        console.log("[>] " + label);
         if (kind === "chat") tryFormatChat(args, label);
         else tryFormatBroadcast(args, label);
       }
@@ -160,7 +147,7 @@ function go() {
   hook(mod.base, 0x1AA4F70, "BroadcastChat", "broadcast");
   hook(mod.base, 0x1AB31F0, "UserCode_CmdSendChat", "chat");
 
-  console.log("[*] ready — name red, message random color, commands skipped");
+  console.log("[*] ready — stable name color, random message color");
 }
 
 setTimeout(go, 500);
