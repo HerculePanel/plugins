@@ -1,8 +1,4 @@
-// colorchat.js — working chat colors + safe kill name colors
-// Chat hooks are the proven ones. Kill hooks use the correct VAs from script.json.
-// Kill/join/leave text is NEVER rewritten in the chat hooks (that crashed).
-// Killer and victim names are colored at the kill command, before the message is built.
-// Backup: colorchat-working.js
+// colorchat.js — stable name color per player, random message color
 // Commands starting with / are left alone.
 // Instance methods: args[0] = this
 
@@ -42,7 +38,10 @@ function makeString(s) {
     const result = stringNew(p);
     if (!result || result.isNull()) return null;
     return result;
-  } catch (e) { return null; }
+  } catch (e) {
+    console.log("[-] makeString: " + e);
+    return null;
+  }
 }
 
 function readStr(p) {
@@ -60,84 +59,57 @@ function isCommand(s) {
   return s && s.trim().charAt(0) === "/";
 }
 
-function isEventText(s) {
-  if (!s) return false;
-  const t = s.replace(/<[^>]+>/g, "").toLowerCase();
-  return t.includes("killed") || t.includes("died") || t.includes("joined") || t.includes(" left");
-}
-
 function replaceArg(args, idx, newText) {
-  try {
-    const ns = makeString(newText);
-    if (ns) {
-      args[idx] = ns;
-      return true;
-    }
-  } catch (e) {}
+  const ns = makeString(newText);
+  if (ns) {
+    args[idx] = ns;
+    return true;
+  }
   return false;
 }
 
-function plain(s) {
-  return (s || "").replace(/<[^>]+>/g, "").trim();
-}
-
-function c(color, text) {
-  return "<color=" + color + ">" + text + "</color>";
-}
-
 function tryFormatChat(args, label) {
-  try {
-    const name = readStr(args[1]);
-    const msg = readStr(args[2]);
-    if (isCommand(name) || isCommand(msg)) return;
-    if (!name || !msg) return;
-    if (isEventText(name) || isEventText(msg)) return;
+  const name = readStr(args[1]);
+  const msg = readStr(args[2]);
 
-    const plainName = plain(name);
-    if (!plainName || plainName.length > 40) return;
+  if (isCommand(name) || isCommand(msg)) {
+    console.log("[cmd] " + label + " skipped");
+    return;
+  }
+  if (!name || !msg) return;
 
-    replaceArg(args, 1, c(nameColor(plainName), plainName));
-    if (!msg.includes("<color")) replaceArg(args, 2, c(msgColor(msg), msg));
-  } catch (e) {}
+  const plainName = name.replace(/<[^>]+>/g, "");
+  if (!plainName || plainName.length > 40) return;
+
+  const coloredName = "<color=" + nameColor(plainName) + ">" + plainName + "</color>";
+  const coloredMsg  = msg.includes("<color") ? msg : ("<color=" + msgColor(msg) + ">" + msg + "</color>");
+
+  if (replaceArg(args, 1, coloredName)) console.log("[+] name colored");
+  if (replaceArg(args, 2, coloredMsg)) console.log("[+] msg colored");
 }
 
 function tryFormatBroadcast(args, label) {
-  try {
-    const text = readStr(args[1]);
-    if (!text || isCommand(text)) return;
-    if (isEventText(text)) return;
-
-    if (text.includes(": ")) {
-      const colon = text.indexOf(": ");
-      const name = plain(text.slice(0, colon));
-      const msg = text.slice(colon + 2);
-      if (isCommand(msg)) return;
-      if (name && name.length > 0 && name.length <= 40) {
-        replaceArg(args, 1, c(nameColor(name), name) + ": " + c(msgColor(msg), msg));
-        return;
-      }
+  const text = readStr(args[1]);
+  if (!text) return;
+  if (isCommand(text)) {
+    console.log("[cmd] " + label + " skipped");
+    return;
+  }
+  if (text.includes(": ")) {
+    const colon = text.indexOf(": ");
+    const name = text.slice(0, colon).replace(/<[^>]+>/g, "");
+    const msg = text.slice(colon + 2);
+    if (isCommand(msg)) return;
+    if (name && name.length <= 40) {
+      const formatted = "<color=" + nameColor(name) + ">" + name + "</color>: <color=" + msgColor(msg) + ">" + msg + "</color>";
+      if (replaceArg(args, 1, formatted)) console.log("[+] broadcast formatted");
+      return;
     }
-    if (!text.includes("<color") && text.length <= 200) {
-      replaceArg(args, 1, c(msgColor(text), text));
+  }
+  if (!text.includes("<color")) {
+    if (replaceArg(args, 1, "<color=" + msgColor(text) + ">" + text + "</color>")) {
+      console.log("[+] broadcast plain colored");
     }
-  } catch (e) {}
-}
-
-function tryColorKillNames(args, label) {
-  try {
-    const killer = readStr(args[1]);
-    const victim = readStr(args[2]);
-    if (!killer || !victim) return;
-
-    const k = plain(killer);
-    const v = plain(victim);
-    if (!k || !v || k.length > 40 || v.length > 40) return;
-    if (k.includes("<") || v.includes("<")) return;
-
-    if (replaceArg(args, 1, c(nameColor(k), k))) console.log("[+] killer colored");
-    if (replaceArg(args, 2, c(nameColor(v), v))) console.log("[+] victim colored");
-  } catch (e) {
-    console.log("[-] kill: " + e);
   }
 }
 
@@ -147,11 +119,10 @@ function hook(base, rva, label, kind) {
     Interceptor.attach(addr, {
       onEnter(args) {
         if (kind === "chat") tryFormatChat(args, label);
-        else if (kind === "broadcast") tryFormatBroadcast(args, label);
-        else if (kind === "kill") tryColorKillNames(args, label);
+        else tryFormatBroadcast(args, label);
       }
     });
-    console.log("[+] hooked " + label + " @ " + addr);
+    console.log("[+] hooked " + label);
   } catch (e) {
     console.log("[-] hook " + label + " failed: " + e);
   }
@@ -176,10 +147,7 @@ function go() {
   hook(mod.base, 0x1AA4F70, "BroadcastChat", "broadcast");
   hook(mod.base, 0x1AB31F0, "UserCode_CmdSendChat", "chat");
 
-  hook(mod.base, 0x1AACE90, "CmdBroadCastKill", "kill");
-  hook(mod.base, 0x1AB4480, "UserCode_CmdBroadCastKill", "kill");
-
-  console.log("[*] ready — chat colors + safe kill name colors");
+  console.log("[*] ready — stable name color, random message color");
 }
 
 setTimeout(go, 500);
