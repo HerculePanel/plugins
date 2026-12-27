@@ -1,15 +1,45 @@
-// colorchat.js — name in red, message in random color
-// Commands starting with / are left untouched so they still run.
-// Backup of the previous working version is colorchat-backup.js
+// colorchat.js — red name + colored message, commands skipped
+// Uses Frida 17 APIs and allocates new IL2CPP strings so longer text is safe.
+// Backup of the previous working version: colorchat-backup.js
 
 'use strict';
 
-const msgColors = ["#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac","#ff66ff"];
+const msgColors = ["#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac"];
 
 function pickColor(s) {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return msgColors[h % msgColors.length];
+}
+
+let stringNew = null;
+
+function setupStringNew(mod) {
+  try {
+    // Frida 17: module method, not Module.findExportByName
+    const exp = mod.findExportByName("il2cpp_string_new");
+    if (!exp || exp.isNull()) {
+      console.log("[-] il2cpp_string_new not found");
+      return;
+    }
+    stringNew = new NativeFunction(exp, "pointer", ["pointer"]);
+    console.log("[+] il2cpp_string_new @ " + exp);
+  } catch (e) {
+    console.log("[-] string_new setup: " + e);
+  }
+}
+
+function makeString(s) {
+  if (!stringNew) return null;
+  try {
+    const p = Memory.allocUtf8String(s);
+    const result = stringNew(p);
+    if (!result || result.isNull()) return null;
+    return result;
+  } catch (e) {
+    console.log("[-] makeString: " + e);
+    return null;
+  }
 }
 
 function readStr(p) {
@@ -23,117 +53,74 @@ function readStr(p) {
   } catch (e) { return null; }
 }
 
-function writeStr(p, s) {
-  try {
-    p.add(0x10).writeS32(s.length);
-    p.add(0x14).writeUtf16String(s);
-    return true;
-  } catch (e) {
-    console.log("[-] writeStr failed: " + e);
-    return false;
-  }
-}
-
 function isCommand(s) {
-  if (!s) return false;
-  const t = s.trim();
-  return t.startsWith("/") || t.startsWith("\\");
+  return s && s.trim().charAt(0) === "/";
 }
 
-function colorName(name) {
-  return "<color=#ff4d4d>" + name + "</color>";
+function replaceArg(args, idx, newText) {
+  const ns = makeString(newText);
+  if (ns) {
+    args[idx] = ns;
+    return true;
+  }
+  return false;
 }
 
-function colorMsg(msg) {
-  if (msg.includes("<color")) return msg;
-  return "<color=" + pickColor(msg) + ">" + msg + "</color>";
-}
-
-function tryFormatChat(args, nameIdx, msgIdx, label) {
+function tryFormat(args, label) {
   try {
-    const name = readStr(args[nameIdx]);
-    const msg = readStr(args[msgIdx]);
-    if (!msg) return;
+    const a0 = readStr(args[0]);
+    const a1 = readStr(args[1]);
 
-    // leave commands alone
-    if (isCommand(msg)) {
-      console.log("[cmd] " + label + " skipped (command): " + msg);
+    // skip commands completely
+    if (isCommand(a0) || isCommand(a1)) {
+      console.log("[cmd] " + label + " skipped");
       return;
     }
 
-    console.log("[chat] " + label + " name=\"" + (name || "") + "\" msg=\"" + msg + "\"");
+    // CmdSendChat / ServerHandleChat: arg0 = name, arg1 = message
+    if (a0 && a1 && a0.length <= 32 && !a0.includes(" ") && !a0.includes("<")) {
+      const redName = "<color=#ff4d4d>" + a0 + "</color>";
+      const coloredMsg = a1.includes("<color") ? a1 : ("<color=" + pickColor(a1) + ">" + a1 + "</color>");
+      if (replaceArg(args, 0, redName)) console.log("[+] name red");
+      if (replaceArg(args, 1, coloredMsg)) console.log("[+] message colored");
+      return;
+    }
 
-    // color the name red if we have one and it isn't already colored
-    if (name && !name.includes("<color") && name.length <= 32) {
-      const coloredName = colorName(name);
-      if (coloredName.length <= name.length + 32) {
-        writeStr(args[nameIdx], coloredName);
-        console.log("[+] name colored red");
+    // BroadcastChat: single string that may be "Name: message"
+    if (a0 && a0.includes(": ") && !a0.includes("<")) {
+      const colon = a0.indexOf(": ");
+      if (colon > 0 && colon < 40) {
+        const name = a0.slice(0, colon);
+        const msg = a0.slice(colon + 2);
+        if (isCommand(msg)) {
+          console.log("[cmd] " + label + " skipped (broadcast)");
+          return;
+        }
+        if (name.length <= 32 && !name.includes(" ")) {
+          const formatted = "<color=#ff4d4d>" + name + "</color>: <color=" + pickColor(msg) + ">" + msg + "</color>";
+          if (replaceArg(args, 0, formatted)) console.log("[+] broadcast formatted");
+          return;
+        }
       }
     }
 
-    // color the message
-    if (!msg.includes("<color") && msg.length <= 200) {
-      const coloredMsg = colorMsg(msg);
-      if (coloredMsg.length <= msg.length + 32) {
-        writeStr(args[msgIdx], coloredMsg);
-        console.log("[+] message colored");
-      }
+    // fallback: color a short name red
+    if (a0 && a0.length <= 32 && !a0.includes(" ") && !a0.includes("<")) {
+      const red = "<color=#ff4d4d>" + a0 + "</color>";
+      if (replaceArg(args, 0, red)) console.log("[+] name red (fallback)");
     }
   } catch (e) {
-    console.log("[-] tryFormatChat: " + e);
+    console.log("[-] tryFormat: " + e);
   }
 }
 
-function tryFormatBroadcast(args, textIdx, label) {
-  try {
-    const text = readStr(args[textIdx]);
-    if (!text) return;
-    if (isCommand(text)) {
-      console.log("[cmd] " + label + " skipped (command): " + text);
-      return;
-    }
-    // if it already looks like "Name: message", split and recolor
-    const colon = text.indexOf(": ");
-    if (colon > 0 && colon < 40) {
-      const name = text.slice(0, colon);
-      const msg = text.slice(colon + 2);
-      if (isCommand(msg)) {
-        console.log("[cmd] " + label + " skipped (command in broadcast)");
-        return;
-      }
-      const formatted = colorName(name) + ": " + colorMsg(msg);
-      if (formatted.length <= text.length + 64) {
-        writeStr(args[textIdx], formatted);
-        console.log("[+] broadcast formatted");
-      }
-      return;
-    }
-    // plain message
-    if (!text.includes("<color") && text.length <= 200) {
-      const colored = colorMsg(text);
-      if (colored.length <= text.length + 32) {
-        writeStr(args[textIdx], colored);
-        console.log("[+] broadcast message colored");
-      }
-    }
-  } catch (e) {
-    console.log("[-] tryFormatBroadcast: " + e);
-  }
-}
-
-function hook(base, rva, label, kind) {
+function hook(base, rva, label) {
   const addr = base.add(rva);
   try {
     Interceptor.attach(addr, {
       onEnter(args) {
         console.log("[>] " + label + " entered");
-        if (kind === "chat") {
-          // CmdSendChat / ServerHandleChat: arg0=name/prefix, arg1=message
-          tryFormatChat(args, 0, 1, label);
-        } else if (kind === "broadcast") {
-          tryFormatBroadcast(args, 0, label);
-        }
+        tryFormat(args, label);
       }
     });
     console.log("[+] hooked " + label + " @ " + addr);
@@ -150,12 +137,19 @@ function go() {
     return;
   }
   console.log("[+] GameAssembly.so base=" + mod.base);
+  setupStringNew(mod);
 
-  hook(mod.base, 0x1AA2640, "CmdSendChat", "chat");
-  hook(mod.base, 0x1AA27C0, "ServerHandleChat", "chat");
-  hook(mod.base, 0x1AA4F70, "BroadcastChat", "broadcast");
+  if (!stringNew) {
+    console.log("[-] cannot allocate strings — aborting");
+    return;
+  }
 
-  console.log("[*] colorchat ready — names red, messages colored, commands skipped");
+  hook(mod.base, 0x1AA4F70, "BroadcastChat");
+  hook(mod.base, 0x1AA2640, "CmdSendChat");
+  hook(mod.base, 0x1AA27C0, "ServerHandleChat");
+  hook(mod.base, 0x1AA5350, "SafeChatToken");
+
+  console.log("[*] colorchat ready — red names, colored messages, commands skipped");
 }
 
 setTimeout(go, 500);
