@@ -99,26 +99,34 @@ function tryFormatChat(args, label) {
   } catch (e) {}
 }
 
-// BroadcastChat gets the already-built line. If we already colored it, leave it.
-// Only color a plain combined line, and keep the separator.
+// Color only names. Leave the original <i>verb</i> text alone.
+function colorNamesOnly(text) {
+  if (!text || text.includes("<color")) return null;
+  // "Name1 <i>killed</i> Name2" — two names, verb untouched
+  let m = text.match(/^([^<]{1,40}?)\s*(<i>[^<]+<\/i>)\s*([^<]{1,40})$/);
+  if (m) {
+    const a = m[1].trim();
+    const b = m[3].trim();
+    if (a && b) return c(nameColor(a), a) + " " + m[2] + " " + c(nameColor(b), b);
+  }
+  // "Name<i> joined. </i>" / "Name <i>died.</i>" / "Name <i>kicked </i>..."
+  m = text.match(/^([^<]{1,40}?)(\s*<i>.*)$/);
+  if (m) {
+    const n = m[1].trim();
+    if (n && n.length <= 32) return c(nameColor(n), n) + m[2];
+  }
+  return null;
+}
+
 function tryFormatBroadcast(args, label) {
   try {
     const text = readStr(args[1]);
     if (!text || isCommand(text)) return;
     if (text.includes("<color")) return;
 
-    // joins / leaves: "Name <i> joined. </i>" / "Name <i> left. </i>"
-    const stripped = plain(text);
-    let jm = stripped.match(/^(.+?)\s+joined\.?$/i);
-    if (jm && jm[1].length < 40) {
-      const n = jm[1].trim();
-      replaceArg(args, 1, c(nameColor(n), n) + " " + c("#66ff66", "<i>joined</i>"));
-      return;
-    }
-    let lm = stripped.match(/^(.+?)\s+left\.?$/i);
-    if (lm && lm[1].length < 40) {
-      const n = lm[1].trim();
-      replaceArg(args, 1, c(nameColor(n), n) + " " + c("#ff8c1a", "<i>left</i>"));
+    const named = colorNamesOnly(text);
+    if (named) {
+      replaceArg(args, 1, named);
       return;
     }
 
@@ -130,56 +138,29 @@ function tryFormatBroadcast(args, label) {
       replaceArg(args, 1, c(nameColor(name), name) + ": " + c(msgColor(msg), msg));
       return;
     }
-    if (text.length <= 200) {
+    if (text.length <= 200 && !text.includes("<i>")) {
       replaceArg(args, 1, c(msgColor(text), text));
     }
   } catch (e) {}
 }
 
-// All death verbs found in the binary (italic fragments).
-const killVerbs = ["killed","murdered","ran over","chopped","ended","flattened","grinded","skinned","slayed","sliced","smoked","exploded"];
-const soloVerbs = ["died","drowned","exploded","committed suicide","fell out of the world"];
-
-function colorKillLine(stripped, deadName) {
-  // "Killer <i>killed</i> Victim" -> Killer killed Victim
-  for (const verb of killVerbs) {
-    const re = new RegExp("^(.+?)\\s+" + verb.replace(" ", "\\s+") + "\\s+(.+)$", "i");
-    const m = stripped.match(re);
-    if (m && m[1].length < 40 && m[2].length < 40) {
-      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#ff0000", "<i>" + verb + "</i>") + " " + c(nameColor(m[2].trim()), m[2].trim());
-    }
-  }
-  // "Name <i>died.</i>" / drowned / exploded / suicide / fell out of the world
-  for (const verb of soloVerbs) {
-    const re = new RegExp("^(.+?)\\s+" + verb.replace(" ", "\\s+") + "\\.?$", "i");
-    const m = stripped.match(re);
-    if (m && m[1].length < 40) {
-      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#bbbbbb", "<i>" + verb + "</i>");
-    }
-  }
-  // feed was only the verb; name is in _deadTarget
-  if (deadName) {
-    const n = plain(deadName);
-    if (n && n.length < 40) {
-      const verb = stripped.replace(/\.$/, "").trim();
-      if (verb && verb.length < 30) {
-        return c(nameColor(n), n) + " " + c("#bbbbbb", "<i>" + verb + "</i>");
-      }
-    }
-  }
-  return null;
+// RpcGetChat / ShowChat — this is where joins, leaves, and system lines actually go
+function tryFormatSystem(args, label) {
+  try {
+    const text = readStr(args[1]);
+    if (!text || text.includes("<color")) return;
+    const named = colorNamesOnly(text);
+    if (named && replaceArg(args, 1, named)) console.log("[+] system colored: " + plain(text));
+  } catch (e) {}
 }
 
-// Kill display string only. Do NOT touch the name args used to find players.
-// _feed is the finished line, e.g. "Name <i>died.</i>" or "A <i>killed</i> B"
+// Kill feed display string. Names only — verb stays the original <i> text.
 function tryColorKillFeed(args, label) {
   try {
     const feed = readStr(args[1]);
     if (!feed || feed.includes("<color=")) return;
-    const deadName = readStr(args[2]);
-    const stripped = plain(feed);
-    const line = colorKillLine(stripped, deadName);
-    if (line && replaceArg(args, 1, line)) console.log("[+] death feed colored: " + stripped);
+    const named = colorNamesOnly(feed);
+    if (named && replaceArg(args, 1, named)) console.log("[+] kill names colored");
   } catch (e) {
     console.log("[-] kill feed: " + e);
   }
@@ -193,6 +174,7 @@ function hook(base, rva, label, kind) {
         if (kind === "chat") tryFormatChat(args, label);
         else if (kind === "broadcast") tryFormatBroadcast(args, label);
         else if (kind === "killfeed") tryColorKillFeed(args, label);
+        else if (kind === "system") tryFormatSystem(args, label);
       }
     });
     console.log("[+] hooked " + label);
@@ -221,7 +203,13 @@ function go() {
   hook(mod.base, 0x1AA4F70, "BroadcastChat", "broadcast");
   hook(mod.base, 0x1AB31F0, "UserCode_CmdSendChat", "chat");
 
-  // kills — only the display string, correct VAs
+  // joins, leaves, and other system lines go out through these
+  hook(mod.base, 0x1AA4FB0, "RpcGetChat", "system");
+  hook(mod.base, 0x1AB3D90, "UserCode_RpcGetChat", "system");
+  hook(mod.base, 0x1AAC9E0, "ShowChat", "system");
+  hook(mod.base, 0x1AACE50, "LocalChat", "system");
+
+  // kills — display string only, names only
   hook(mod.base, 0x1AAD5C0, "RpcBroadCastKill", "killfeed");
   hook(mod.base, 0x1AB4860, "UserCode_RpcBroadCastKill", "killfeed");
 
