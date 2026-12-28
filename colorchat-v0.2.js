@@ -78,6 +78,8 @@ function c(color, text) {
   return "<color=" + color + ">" + text + "</color>";
 }
 
+// Color name and message separately, and force a ": " between them.
+// We put the separator on the name so it survives however the game joins them.
 function tryFormatChat(args, label) {
   try {
     const name = readStr(args[1]);
@@ -97,6 +99,8 @@ function tryFormatChat(args, label) {
   } catch (e) {}
 }
 
+// BroadcastChat gets the already-built line. If we already colored it, leave it.
+// Only color a plain combined line, and keep the separator.
 function tryFormatBroadcast(args, label) {
   try {
     const text = readStr(args[1]);
@@ -117,23 +121,50 @@ function tryFormatBroadcast(args, label) {
   } catch (e) {}
 }
 
+// All death verbs found in the binary (italic fragments).
+const killVerbs = ["killed","murdered","ran over","chopped","ended","flattened","grinded","skinned","slayed","sliced","smoked","exploded"];
+const soloVerbs = ["died","drowned","exploded","committed suicide","fell out of the world"];
+
+function colorKillLine(stripped, deadName) {
+  // "Killer <i>killed</i> Victim" -> Killer killed Victim
+  for (const verb of killVerbs) {
+    const re = new RegExp("^(.+?)\\s+" + verb.replace(" ", "\\s+") + "\\s+(.+)$", "i");
+    const m = stripped.match(re);
+    if (m && m[1].length < 40 && m[2].length < 40) {
+      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#ff5555", verb) + " " + c(nameColor(m[2].trim()), m[2].trim());
+    }
+  }
+  // "Name <i>died.</i>" / drowned / exploded / suicide / fell out of the world
+  for (const verb of soloVerbs) {
+    const re = new RegExp("^(.+?)\\s+" + verb.replace(" ", "\\s+") + "\\.?$", "i");
+    const m = stripped.match(re);
+    if (m && m[1].length < 40) {
+      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#aaaaaa", verb);
+    }
+  }
+  // feed was only the verb; name is in _deadTarget
+  if (deadName) {
+    const n = plain(deadName);
+    if (n && n.length < 40) {
+      const verb = stripped.replace(/\.$/, "").trim();
+      if (verb && verb.length < 30) {
+        return c(nameColor(n), n) + " " + c("#aaaaaa", verb);
+      }
+    }
+  }
+  return null;
+}
+
+// Kill display string only. Do NOT touch the name args used to find players.
+// _feed is the finished line, e.g. "Name <i>died.</i>" or "A <i>killed</i> B"
 function tryColorKillFeed(args, label) {
   try {
     const feed = readStr(args[1]);
     if (!feed || feed.includes("<color=")) return;
-
+    const deadName = readStr(args[2]);
     const stripped = plain(feed);
-    const m = stripped.match(/^(.+?)\s+killed\s+(.+)$/i);
-    if (m && m[1].length < 32 && m[2].length < 32) {
-      const line = c(nameColor(m[1]), m[1]) + " " + c("#ff5555", "killed") + " " + c(nameColor(m[2]), m[2]);
-      if (replaceArg(args, 1, line)) console.log("[+] kill feed colored");
-      return;
-    }
-    const d = stripped.match(/^(.+?)\s+died\.?$/i);
-    if (d && d[1].length < 32) {
-      const line = c(nameColor(d[1]), d[1]) + " " + c("#888888", "died");
-      if (replaceArg(args, 1, line)) console.log("[+] death feed colored");
-    }
+    const line = colorKillLine(stripped, deadName);
+    if (line && replaceArg(args, 1, line)) console.log("[+] death feed colored: " + stripped);
   } catch (e) {
     console.log("[-] kill feed: " + e);
   }
@@ -169,11 +200,13 @@ function go() {
     return;
   }
 
+  // chat — same proven hooks as v0.1
   hook(mod.base, 0x1AA2640, "CmdSendChat", "chat");
   hook(mod.base, 0x1AA27C0, "ServerHandleChat", "chat");
   hook(mod.base, 0x1AA4F70, "BroadcastChat", "broadcast");
   hook(mod.base, 0x1AB31F0, "UserCode_CmdSendChat", "chat");
 
+  // kills — only the display string, correct VAs
   hook(mod.base, 0x1AAD5C0, "RpcBroadCastKill", "killfeed");
   hook(mod.base, 0x1AB4860, "UserCode_RpcBroadCastKill", "killfeed");
 
