@@ -7,7 +7,7 @@
 
 'use strict';
 
-const nameColors = ["#ff4d4d","#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac","#ff66ff","#80ff80"];
+const nameColors = ["#ff1a1a","#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac","#ff66ff","#80ff80"];
 const msgColors  = ["#ffffff","#ffe08a","#9be7ff","#ffb3e6","#b3ffb3","#ffd0a8","#d1b3ff","#80ffe6"];
 
 function hash(s) {
@@ -107,6 +107,21 @@ function tryFormatBroadcast(args, label) {
     if (!text || isCommand(text)) return;
     if (text.includes("<color")) return;
 
+    // joins / leaves: "Name <i> joined. </i>" / "Name <i> left. </i>"
+    const stripped = plain(text);
+    let jm = stripped.match(/^(.+?)\s+joined\.?$/i);
+    if (jm && jm[1].length < 40) {
+      const n = jm[1].trim();
+      replaceArg(args, 1, c(nameColor(n), n) + " " + c("#66ff66", "<i>joined</i>"));
+      return;
+    }
+    let lm = stripped.match(/^(.+?)\s+left\.?$/i);
+    if (lm && lm[1].length < 40) {
+      const n = lm[1].trim();
+      replaceArg(args, 1, c(nameColor(n), n) + " " + c("#ff8c1a", "<i>left</i>"));
+      return;
+    }
+
     if (text.includes(": ")) {
       const colon = text.indexOf(": ");
       const name = plain(text.slice(0, colon));
@@ -131,7 +146,7 @@ function colorKillLine(stripped, deadName) {
     const re = new RegExp("^(.+?)\\s+" + verb.replace(" ", "\\s+") + "\\s+(.+)$", "i");
     const m = stripped.match(re);
     if (m && m[1].length < 40 && m[2].length < 40) {
-      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#ff5555", verb) + " " + c(nameColor(m[2].trim()), m[2].trim());
+      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#ff0000", "<i>" + verb + "</i>") + " " + c(nameColor(m[2].trim()), m[2].trim());
     }
   }
   // "Name <i>died.</i>" / drowned / exploded / suicide / fell out of the world
@@ -139,7 +154,7 @@ function colorKillLine(stripped, deadName) {
     const re = new RegExp("^(.+?)\\s+" + verb.replace(" ", "\\s+") + "\\.?$", "i");
     const m = stripped.match(re);
     if (m && m[1].length < 40) {
-      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#aaaaaa", verb);
+      return c(nameColor(m[1].trim()), m[1].trim()) + " " + c("#bbbbbb", "<i>" + verb + "</i>");
     }
   }
   // feed was only the verb; name is in _deadTarget
@@ -148,7 +163,7 @@ function colorKillLine(stripped, deadName) {
     if (n && n.length < 40) {
       const verb = stripped.replace(/\.$/, "").trim();
       if (verb && verb.length < 30) {
-        return c(nameColor(n), n) + " " + c("#aaaaaa", verb);
+        return c(nameColor(n), n) + " " + c("#bbbbbb", "<i>" + verb + "</i>");
       }
     }
   }
