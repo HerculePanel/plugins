@@ -236,12 +236,25 @@ function go() {
   hook(mod.base, 0x1AA4F70, "BroadcastChat", "broadcast");
   hook(mod.base, 0x1AB31F0, "UserCode_CmdSendChat", "chat");
 
-  // joins, leaves, and other system lines go out through these
-  hook(mod.base, 0x1AA4FB0, "RpcGetChat", "system");
-  hook(mod.base, 0x1AAC9E0, "ShowChat", "system");
-  hook(mod.base, 0x1AACE50, "LocalChat", "system");
-  // Reply / ReplyInfo tail-call here; text is args[2]
-  hook(mod.base, 0x1AA5080, "TargetGetChat", "target");
+  // system lines are encrypted before RpcGetChat/TargetGetChat, so those
+  // hooks only ever see ciphertext. Color the plaintext here instead.
+  try {
+    Interceptor.attach(mod.base.add(0x1915a70), {
+      onEnter(args) {
+        try {
+          const raw = readStr(args[0]);
+          const out = recolorSystem(raw);
+          if (out) {
+            const ns = makeString(out);
+            if (ns) { args[0] = ns; console.log("[+] system colored: " + plain(raw)); }
+          }
+        } catch (e) {}
+      }
+    });
+    console.log("[+] hooked MapCrypto.Encrypt");
+  } catch (e) {
+    console.log("[-] encrypt hook failed: " + e);
+  }
 
   // kills — display string only, names only
   hook(mod.base, 0x1AAD5C0, "RpcBroadCastKill", "killfeed");
