@@ -135,6 +135,8 @@ function tryFormatBroadcast(args, label) {
   try {
     const text = readStr(args[1]);
     if (!text || isCommand(text)) return;
+    const sys = recolorSystem(text);
+    if (sys) { replaceArg(args, 1, sys); return; }
     if (text.includes("<color")) return;
 
     const named = colorNamesOnly(text);
@@ -157,41 +159,28 @@ function tryFormatBroadcast(args, label) {
   } catch (e) {}
 }
 
-// RpcGetChat / ShowChat — this is where joins, leaves, and system lines actually go
-// Reply/ReplyError/ReplyInfo wrap the line in <color> then tail-call
-// TargetGetChat(this, connection, chat). The text is args[2], and it
-// already has a color tag — so we must NOT skip on <color>.
+// The game wraps system lines in <color> before sending.
+// Strip that, color the name, put it back. Used by every path.
+function recolorSystem(raw) {
+  if (!raw) return null;
+  const text = raw.replace(/<\/?color[^>]*>/gi, "");
+  if (!isSystemLine(text)) return null;
+  return colorNamesOnly(text) || c("#9be7ff", text);
+}
+
 function tryFormatTarget(args, label) {
   try {
     const raw = readStr(args[2]);
-    if (!raw) return;
-    // drop the game's own color wrap, keep the <i> verb
-    const text = raw.replace(/<\/?color[^>]*>/gi, "");
-    if (!isSystemLine(text) && !text.includes("<i>")) return;
-    const named = colorNamesOnly(text);
-    if (named) {
-      if (replaceArg(args, 2, named)) console.log("[+] system colored: " + plain(text));
-      return;
-    }
-    if (replaceArg(args, 2, c("#9be7ff", text)))
-      console.log("[+] system tinted: " + plain(text));
-  } catch (e) {
-    console.log("[-] target: " + e);
-  }
+    const out = recolorSystem(raw);
+    if (out && replaceArg(args, 2, out)) console.log("[+] system colored: " + plain(raw));
+  } catch (e) {}
 }
 
 function tryFormatSystem(args, label) {
   try {
-    const text = readStr(args[1]);
-    if (!text || text.includes("<color")) return;
-    if (!isSystemLine(text)) return;
-    const named = colorNamesOnly(text);
-    if (named) {
-      if (replaceArg(args, 1, named)) console.log("[+] system name colored: " + plain(text));
-      return;
-    }
-    // no name in front — tint the whole line
-    if (replaceArg(args, 1, c("#9be7ff", text))) console.log("[+] system line tinted: " + plain(text));
+    const raw = readStr(args[1]);
+    const out = recolorSystem(raw);
+    if (out && replaceArg(args, 1, out)) console.log("[+] system colored: " + plain(raw));
   } catch (e) {}
 }
 
