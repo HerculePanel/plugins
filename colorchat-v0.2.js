@@ -99,17 +99,30 @@ function tryFormatChat(args, label) {
   } catch (e) {}
 }
 
-// Color only names. Leave the original <i>verb</i> text alone.
+// System lines that show in chat (from the binary), besides kills/joins/leaves.
+const systemVerbs = ["kicked","banned","wants to kick","just healed","gave","got","just sent",
+  "deleted","emptied","removed the","painted the vehicle","repaired the vehicle",
+  "looking for a mechanic","wants to be","tried to get admin","changed time","changed weather",
+  "enabled siren","enabled taxi","enabled free candy","innocent","cleared the weather",
+  "despawned all","started the rain","stopped the rain","server is now","turned real world",
+  "uploading server"];
+
+function isSystemLine(text) {
+  const s = plain(text).toLowerCase();
+  return systemVerbs.some(v => s.indexOf(v) >= 0);
+}
+
+// Color the leading name. Leave the <i> verb text as the game wrote it.
 function colorNamesOnly(text) {
   if (!text || text.includes("<color")) return null;
-  // "Name1 <i>killed</i> Name2" — two names, verb untouched
+  // "Name1 <i>killed</i> Name2"
   let m = text.match(/^([^<]{1,40}?)\s*(<i>[^<]+<\/i>)\s*([^<]{1,40})$/);
   if (m) {
     const a = m[1].trim();
     const b = m[3].trim();
     if (a && b) return c(nameColor(a), a) + " " + m[2] + " " + c(nameColor(b), b);
   }
-  // "Name<i> joined. </i>" / "Name <i>died.</i>" / "Name <i>kicked </i>..."
+  // "Name<i>kicked </i>..." / "Name <i>just healed </i>..."
   m = text.match(/^([^<]{1,40}?)(\s*<i>.*)$/);
   if (m) {
     const n = m[1].trim();
@@ -149,8 +162,14 @@ function tryFormatSystem(args, label) {
   try {
     const text = readStr(args[1]);
     if (!text || text.includes("<color")) return;
+    if (!isSystemLine(text)) return;
     const named = colorNamesOnly(text);
-    if (named && replaceArg(args, 1, named)) console.log("[+] system colored: " + plain(text));
+    if (named) {
+      if (replaceArg(args, 1, named)) console.log("[+] system name colored: " + plain(text));
+      return;
+    }
+    // no name in front — tint the whole line
+    if (replaceArg(args, 1, c("#9be7ff", text))) console.log("[+] system line tinted: " + plain(text));
   } catch (e) {}
 }
 
@@ -212,32 +231,6 @@ function go() {
   // kills — display string only, names only
   hook(mod.base, 0x1AAD5C0, "RpcBroadCastKill", "killfeed");
   hook(mod.base, 0x1AB4860, "UserCode_RpcBroadCastKill", "killfeed");
-
-  // joins/leaves are built with String.Concat and sent straight to the UI,
-  // never through the chat hooks. Color the result when one side is the feed tag.
-  try {
-    const concat = mod.base.add(0x31E6890);
-    Interceptor.attach(concat, {
-      onEnter(args) {
-        this.color = null;
-        const a = readStr(args[0]);
-        const b = readStr(args[1]);
-        const hit = (s) => s && (s.indexOf("joined") >= 0 || s.indexOf("left") >= 0);
-        if (!hit(a) && !hit(b)) return;
-        const line = (a || "") + (b || "");
-        const named = colorNamesOnly(line);
-        if (named) this.color = named;
-      },
-      onLeave(retval) {
-        if (!this.color) return;
-        const s = makeString(this.color);
-        if (s) retval.replace(s);
-      }
-    });
-    console.log("[+] hooked String.Concat for joins/leaves");
-  } catch (e) {
-    console.log("[-] concat hook failed: " + e);
-  }
 
   console.log("[*] colorchat v0.2 ready");
 }
