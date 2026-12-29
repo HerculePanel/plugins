@@ -158,19 +158,26 @@ function tryFormatBroadcast(args, label) {
 }
 
 // RpcGetChat / ShowChat — this is where joins, leaves, and system lines actually go
-// TargetGetChat(conn, chat): the text is args[2], not args[1]
+// Reply/ReplyError/ReplyInfo wrap the line in <color> then tail-call
+// TargetGetChat(this, connection, chat). The text is args[2], and it
+// already has a color tag — so we must NOT skip on <color>.
 function tryFormatTarget(args, label) {
   try {
-    const text = readStr(args[2]);
-    if (!text || text.includes("<color")) return;
+    const raw = readStr(args[2]);
+    if (!raw) return;
+    // drop the game's own color wrap, keep the <i> verb
+    const text = raw.replace(/<\/?color[^>]*>/gi, "");
+    if (!isSystemLine(text) && !text.includes("<i>")) return;
     const named = colorNamesOnly(text);
     if (named) {
-      if (replaceArg(args, 2, named)) console.log("[+] target name colored: " + plain(text));
+      if (replaceArg(args, 2, named)) console.log("[+] system colored: " + plain(text));
       return;
     }
-    if (isSystemLine(text) && replaceArg(args, 2, c("#9be7ff", text)))
-      console.log("[+] target line tinted: " + plain(text));
-  } catch (e) {}
+    if (replaceArg(args, 2, c("#9be7ff", text)))
+      console.log("[+] system tinted: " + plain(text));
+  } catch (e) {
+    console.log("[-] target: " + e);
+  }
 }
 
 function tryFormatSystem(args, label) {
