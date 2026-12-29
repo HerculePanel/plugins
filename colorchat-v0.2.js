@@ -108,6 +108,7 @@ const systemVerbs = ["kicked","banned","wants to kick","just healed","gave","got
   "uploading server"];
 
 function isSystemLine(text) {
+  if (!text || text.indexOf("<i>") < 0) return false;
   const s = plain(text).toLowerCase();
   return systemVerbs.some(v => s.indexOf(v) >= 0);
 }
@@ -135,9 +136,10 @@ function tryFormatBroadcast(args, label) {
   try {
     const text = readStr(args[1]);
     if (!text || isCommand(text)) return;
+    // already colored by the chat hooks — leave it alone
+    if (text.includes("<color")) return;
     const sys = recolorSystem(text);
     if (sys) { replaceArg(args, 1, sys); return; }
-    if (text.includes("<color")) return;
 
     const named = colorNamesOnly(text);
     if (named) {
@@ -236,16 +238,13 @@ function go() {
 
   // joins, leaves, and other system lines go out through these
   hook(mod.base, 0x1AA4FB0, "RpcGetChat", "system");
-  hook(mod.base, 0x1AB3D90, "UserCode_RpcGetChat", "system");
   hook(mod.base, 0x1AAC9E0, "ShowChat", "system");
   hook(mod.base, 0x1AACE50, "LocalChat", "system");
   // Reply / ReplyInfo tail-call here; text is args[2]
   hook(mod.base, 0x1AA5080, "TargetGetChat", "target");
-  hook(mod.base, 0x1AB4250, "UserCode_TargetGetChat", "target");
 
   // kills — display string only, names only
   hook(mod.base, 0x1AAD5C0, "RpcBroadCastKill", "killfeed");
-  hook(mod.base, 0x1AB4860, "UserCode_RpcBroadCastKill", "killfeed");
 
   console.log("[*] colorchat v0.2 ready");
 }
