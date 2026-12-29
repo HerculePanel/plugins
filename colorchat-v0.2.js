@@ -7,7 +7,7 @@
 
 'use strict';
 
-const nameColors = ["#ff1a1a","#ff8c1a","#ffd633","#66ff66","#33ccff","#9966ff","#ff66cc","#00e6ac","#ff66ff","#80ff80"];
+const nameColors = ["#ff1a1a","#ff8c1a","#ffd633","#66ff66","#33ccff","#00e6ac","#80ff80","#66b3ff","#ffb347","#7dffb3"];
 const msgColors  = ["#ffffff","#ffe08a","#9be7ff","#ffb3e6","#b3ffb3","#ffd0a8","#d1b3ff","#80ffe6"];
 
 function hash(s) {
@@ -158,6 +158,21 @@ function tryFormatBroadcast(args, label) {
 }
 
 // RpcGetChat / ShowChat — this is where joins, leaves, and system lines actually go
+// TargetGetChat(conn, chat): the text is args[2], not args[1]
+function tryFormatTarget(args, label) {
+  try {
+    const text = readStr(args[2]);
+    if (!text || text.includes("<color")) return;
+    const named = colorNamesOnly(text);
+    if (named) {
+      if (replaceArg(args, 2, named)) console.log("[+] target name colored: " + plain(text));
+      return;
+    }
+    if (isSystemLine(text) && replaceArg(args, 2, c("#9be7ff", text)))
+      console.log("[+] target line tinted: " + plain(text));
+  } catch (e) {}
+}
+
 function tryFormatSystem(args, label) {
   try {
     const text = readStr(args[1]);
@@ -194,6 +209,7 @@ function hook(base, rva, label, kind) {
         else if (kind === "broadcast") tryFormatBroadcast(args, label);
         else if (kind === "killfeed") tryColorKillFeed(args, label);
         else if (kind === "system") tryFormatSystem(args, label);
+        else if (kind === "target") tryFormatTarget(args, label);
       }
     });
     console.log("[+] hooked " + label);
@@ -227,6 +243,9 @@ function go() {
   hook(mod.base, 0x1AB3D90, "UserCode_RpcGetChat", "system");
   hook(mod.base, 0x1AAC9E0, "ShowChat", "system");
   hook(mod.base, 0x1AACE50, "LocalChat", "system");
+  // Reply / ReplyInfo tail-call here; text is args[2]
+  hook(mod.base, 0x1AA5080, "TargetGetChat", "target");
+  hook(mod.base, 0x1AB4250, "UserCode_TargetGetChat", "target");
 
   // kills — display string only, names only
   hook(mod.base, 0x1AAD5C0, "RpcBroadCastKill", "killfeed");
