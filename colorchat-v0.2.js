@@ -161,13 +161,15 @@ function tryFormatBroadcast(args, label) {
   } catch (e) {}
 }
 
-// The game wraps system lines in <color> before sending.
-// Strip that, color the name, put it back. Used by every path.
+// Color only the leading name. Keep the rest exactly, including any
+// role color the map saved (<color=red>[ADMIN]</color> and the like).
 function recolorSystem(raw) {
-  if (!raw) return null;
-  const text = raw.replace(/<\/?color[^>]*>/gi, "");
-  if (!isSystemLine(text)) return null;
-  return colorNamesOnly(text) || c("#9be7ff", text);
+  if (!raw || !isSystemLine(raw)) return null;
+  const m = raw.match(/^([^<]{1,40}?)(\s*<.*)$/);
+  if (!m) return null;
+  const n = m[1].trim();
+  if (!n || n.length > 32) return null;
+  return c(nameColor(n), n) + m[2];
 }
 
 function tryFormatTarget(args, label) {
@@ -254,6 +256,26 @@ function go() {
     console.log("[+] hooked MapCrypto.Encrypt");
   } catch (e) {
     console.log("[-] encrypt hook failed: " + e);
+  }
+
+  // joins and leaves never enter chat. JoinFeed/LeftFeed concat the name
+  // with "<i> joined. </i>" / "<i> left. </i>" and draw it on their own row.
+  try {
+    Interceptor.attach(mod.base.add(0x31E6890), {
+      onEnter(args) {
+        try {
+          const b = readStr(args[1]);
+          if (b !== "<i> joined. </i>" && b !== "<i> left. </i>") return;
+          const name = readStr(args[0]);
+          if (!name || name.indexOf("<color") >= 0) return;
+          const ns = makeString(c(nameColor(plain(name)), plain(name)));
+          if (ns) { args[0] = ns; console.log("[+] feed colored: " + plain(name)); }
+        } catch (e) {}
+      }
+    });
+    console.log("[+] hooked String.Concat for joins/leaves");
+  } catch (e) {
+    console.log("[-] concat hook failed: " + e);
   }
 
   // kills — display string only, names only
