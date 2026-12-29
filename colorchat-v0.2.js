@@ -213,6 +213,32 @@ function go() {
   hook(mod.base, 0x1AAD5C0, "RpcBroadCastKill", "killfeed");
   hook(mod.base, 0x1AB4860, "UserCode_RpcBroadCastKill", "killfeed");
 
+  // joins/leaves are built with String.Concat and sent straight to the UI,
+  // never through the chat hooks. Color the result when one side is the feed tag.
+  try {
+    const concat = mod.base.add(0x31E6890);
+    Interceptor.attach(concat, {
+      onEnter(args) {
+        this.color = null;
+        const a = readStr(args[0]);
+        const b = readStr(args[1]);
+        const hit = (s) => s && (s.indexOf("joined") >= 0 || s.indexOf("left") >= 0);
+        if (!hit(a) && !hit(b)) return;
+        const line = (a || "") + (b || "");
+        const named = colorNamesOnly(line);
+        if (named) this.color = named;
+      },
+      onLeave(retval) {
+        if (!this.color) return;
+        const s = makeString(this.color);
+        if (s) retval.replace(s);
+      }
+    });
+    console.log("[+] hooked String.Concat for joins/leaves");
+  } catch (e) {
+    console.log("[-] concat hook failed: " + e);
+  }
+
   console.log("[*] colorchat v0.2 ready");
 }
 
