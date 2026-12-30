@@ -77,11 +77,23 @@ function plain(s) {
 function c(color, text) {
   return "<color=" + color + ">" + text + "</color>";
 }
-
-// Arabic and Persian are right to left. Unity reverses the whole line,
-// which turns </color> into <color/> and prints the tags. Leave those plain.
 function hasRTL(s) {
   return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s || "");
+}
+// Chat rows use UPersian.RtlText. Its RtlFix reverses the whole line, which
+// turns </color> into <color/> and Western digits into Persian ones.
+// Reverse only the Persian words, then reverse the line, so tags and digits
+// come back out the right way.
+function rtlSafe(s) {
+  if (!s || !hasRTL(s)) return s;
+  const parts = s.split(/(<[^>]+>)/g);
+  const fixed = parts.map(function (part) {
+    if (!part || part.charAt(0) === "<") return part;
+    return part.replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, function (w) {
+      return w.split("").reverse().join("");
+    });
+  }).join("");
+  return fixed.split("").reverse().join("");
 }
 
 // Color name and message separately, and force a ": " between them.
@@ -96,9 +108,6 @@ function tryFormatChat(args, label) {
 
     const plainName = plain(name);
     if (!plainName || plainName.length > 40) return;
-
-    // RTL message: color nothing, or the tags show as text
-    if (hasRTL(msg) || hasRTL(plainName)) return;
 
     const coloredName = c(nameColor(plainName), plainName) + ": ";
     const coloredMsg = msg.includes("<color") ? msg : c(msgColor(msg), msg);
@@ -285,6 +294,23 @@ function go() {
     console.log("[+] hooked String.Concat for joins/leaves");
   } catch (e) {
     console.log("[-] concat hook failed: " + e);
+  }
+
+  // chat rows are UPersian.RtlText; RtlFix reverses the string and breaks tags
+  try {
+    Interceptor.attach(mod.base.add(0x1A4F410), {
+      onEnter(args) { this.s = readStr(args[0]); },
+      onLeave(ret) {
+        try {
+          if (!this.s || this.s.indexOf("<color") < 0 || !hasRTL(this.s)) return;
+          const ns = makeString(rtlSafe(this.s));
+          if (ns) ret.replace(ns);
+        } catch (e) {}
+      }
+    });
+    console.log("[+] hooked UPersian.RtlFix");
+  } catch (e) {
+    console.log("[-] RtlFix hook failed: " + e);
   }
 
   // kills — display string only, names only
