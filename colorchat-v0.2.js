@@ -127,10 +127,12 @@ function tryFormatChat(args, label) {
     if (!plainName || plainName.length > 40) return;
 
     // Persian/Arabic breaks the tags, so write it as Finglish first.
+    const msgRTL = hasRTL(msg) || hasRTL(plainName);
     const showName = hasRTL(plainName) ? toFinglish(plainName) : plainName;
     const showMsg = hasRTL(msg) ? toFinglish(msg) : msg;
 
-    const coloredName = c(nameColor(plainName), showName) + ": ";
+    // the name tag still gets flipped on these lines, so keep the name plain
+    const coloredName = msgRTL ? (showName + ": ") : (c(nameColor(plainName), showName) + ": ");
     const coloredMsg = showMsg.includes("<color") ? showMsg : c(msgColor(showMsg), showMsg);
 
     replaceArg(args, 1, coloredName);
