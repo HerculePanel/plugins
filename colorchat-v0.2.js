@@ -74,11 +74,14 @@ function plain(s) {
   return (s || "").replace(/<[^>]+>/g, "").trim();
 }
 
-// LTR isolate so RTL text (Persian) does not reorder </color> into <color/>.
-const LRI = "\u2066";
-const PDI = "\u2069";
 function c(color, text) {
-  return LRI + "<color=" + color + ">" + text + "</color>" + PDI;
+  return "<color=" + color + ">" + text + "</color>";
+}
+
+// Arabic and Persian are right to left. Unity reverses the whole line,
+// which turns </color> into <color/> and prints the tags. Leave those plain.
+function hasRTL(s) {
+  return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s || "");
 }
 
 // Color name and message separately, and force a ": " between them.
@@ -93,6 +96,9 @@ function tryFormatChat(args, label) {
 
     const plainName = plain(name);
     if (!plainName || plainName.length > 40) return;
+
+    // RTL message: color nothing, or the tags show as text
+    if (hasRTL(msg) || hasRTL(plainName)) return;
 
     const coloredName = c(nameColor(plainName), plainName) + ": ";
     const coloredMsg = msg.includes("<color") ? msg : c(msgColor(msg), msg);
