@@ -77,91 +77,11 @@ function plain(s) {
 function c(color, text) {
   return "<color=" + color + ">" + text + "</color>";
 }
+
+// Arabic and Persian are right to left. Unity reverses the whole line,
+// which turns </color> into <color/> and prints the tags. Leave those plain.
 function hasRTL(s) {
   return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s || "");
-}
-
-// Reshape Persian like the font converters do: pick the connected letter
-// form, then flip the line. The game reverses it back, so it reads correctly
-// and the color tags stay left to right.
-const ISO = {}, FIN = {}, INI = {}, MED = {};
-function add(base, iso, fin, ini, med) {
-  ISO[base] = iso; FIN[base] = fin; INI[base] = ini; MED[base] = med;
-}
-add(0x627,0xFE8D,0xFE8E,0xFE8D,0xFE8E); // alef
-add(0x622,0xFE81,0xFE82,0xFE81,0xFE82);
-add(0x628,0xFE8F,0xFE90,0xFE91,0xFE92); // beh
-add(0x67E,0xFB56,0xFB57,0xFB58,0xFB59); // peh
-add(0x62A,0xFE95,0xFE96,0xFE97,0xFE98); // teh
-add(0x62B,0xFE99,0xFE9A,0xFE9B,0xFE9C);
-add(0x62C,0xFE9D,0xFE9E,0xFE9F,0xFEA0); // jeem
-add(0x686,0xFB7A,0xFB7B,0xFB7C,0xFB7D); // cheh
-add(0x62D,0xFEA1,0xFEA2,0xFEA3,0xFEA4);
-add(0x62E,0xFEA5,0xFEA6,0xFEA7,0xFEA8);
-add(0x62F,0xFEA9,0xFEAA,0xFEA9,0xFEAA); // dal
-add(0x630,0xFEAB,0xFEAC,0xFEAB,0xFEAC);
-add(0x631,0xFEAD,0xFEAE,0xFEAD,0xFEAE); // reh
-add(0x632,0xFEAF,0xFEB0,0xFEAF,0xFEB0);
-add(0x698,0xFB8A,0xFB8B,0xFB8A,0xFB8B); // zheh
-add(0x633,0xFEB1,0xFEB2,0xFEB3,0xFEB4); // seen
-add(0x634,0xFEB5,0xFEB6,0xFEB7,0xFEB8);
-add(0x635,0xFEB9,0xFEBA,0xFEBB,0xFEBC);
-add(0x636,0xFEBD,0xFEBE,0xFEBF,0xFEC0);
-add(0x637,0xFEC1,0xFEC2,0xFEC3,0xFEC4);
-add(0x638,0xFEC5,0xFEC6,0xFEC7,0xFEC8);
-add(0x639,0xFEC9,0xFECA,0xFECB,0xFECC);
-add(0x63A,0xFECD,0xFECE,0xFECF,0xFED0);
-add(0x641,0xFED1,0xFED2,0xFED3,0xFED4); // feh
-add(0x642,0xFED5,0xFED6,0xFED7,0xFED8);
-add(0x6A9,0xFB8E,0xFB8F,0xFB90,0xFB91); // kaf
-add(0x6AF,0xFB92,0xFB93,0xFB94,0xFB95); // gaf
-add(0x644,0xFEDD,0xFEDE,0xFEDF,0xFEE0); // lam
-add(0x645,0xFEE1,0xFEE2,0xFEE3,0xFEE4);
-add(0x646,0xFEE5,0xFEE6,0xFEE7,0xFEE8);
-add(0x647,0xFEE9,0xFEEA,0xFEEB,0xFEEC);
-add(0x648,0xFEED,0xFEEE,0xFEED,0xFEEE); // waw
-add(0x6CC,0xFBFC,0xFBFD,0xFBFE,0xFBFF); // yeh
-const NONJOIN = new Set([0x627,0x622,0x623,0x625,0x62F,0x630,0x631,0x632,0x698,0x648]);
-function isPersian(cp) { return cp in ISO; }
-function joins(cp) { return (cp in ISO) && !NONJOIN.has(cp); }
-function reshapeWord(word) {
-  const cps = [];
-  for (const ch of word) cps.push(ch.codePointAt(0));
-  let out = "";
-  for (let i = 0; i < cps.length; i++) {
-    const cp = cps[i];
-    if (!(cp in ISO)) { out += word[i]; continue; }
-    const prev = i > 0 && joins(cps[i - 1]);
-    const next = i + 1 < cps.length && (cps[i + 1] in ISO);
-    let form;
-    if (prev && next) form = MED[cp];
-    else if (prev) form = FIN[cp];
-    else if (next) form = INI[cp];
-    else form = ISO[cp];
-    out += String.fromCodePoint(form);
-  }
-  return out;
-}
-function fixPersian(s) {
-  if (!hasRTL(s)) return s;
-  const shaped = s.replace(/[\u0600-\u06FF]+/g, reshapeWord);
-  return shaped.split("").reverse().join("");
-}
-
-// Chat rows use UPersian.RtlText. Its RtlFix reverses the whole line, which
-// turns </color> into <color/> and Western digits into Persian ones.
-// Reverse only the Persian words, then reverse the line, so tags and digits
-// come back out the right way.
-function rtlSafe(s) {
-  if (!s || !hasRTL(s)) return s;
-  const parts = s.split(/(<[^>]+>)/g);
-  const fixed = parts.map(function (part) {
-    if (!part || part.charAt(0) === "<") return part;
-    return part.replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, function (w) {
-      return w.split("").reverse().join("");
-    });
-  }).join("");
-  return fixed.split("").reverse().join("");
 }
 
 // Color name and message separately, and force a ": " between them.
@@ -177,15 +97,11 @@ function tryFormatChat(args, label) {
     const plainName = plain(name);
     if (!plainName || plainName.length > 40) return;
 
-    const cleanMsg = hasRTL(msg) ? fixPersian(msg) : msg;
-    const cleanName = hasRTL(plainName) ? fixPersian(plainName) : plainName;
-    if (!cleanName || !cleanMsg) return;
+    // RTL message: color nothing, or the tags show as text
+    if (hasRTL(msg) || hasRTL(plainName)) return;
 
-    let coloredName = c(nameColor(plainName), cleanName) + ": ";
-    const coloredMsg = c(msgColor(cleanMsg), cleanMsg);
-    // the game flips the whole line when the message is Persian, so flip the
-    // name tag too and it comes back out the right way
-    if (hasRTL(msg)) coloredName = coloredName.split("").reverse().join("");
+    const coloredName = c(nameColor(plainName), plainName) + ": ";
+    const coloredMsg = msg.includes("<color") ? msg : c(msgColor(msg), msg);
 
     replaceArg(args, 1, coloredName);
     replaceArg(args, 2, coloredMsg);
