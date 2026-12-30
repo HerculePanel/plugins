@@ -177,13 +177,18 @@ function tryFormatChat(args, label) {
     const plainName = plain(name);
     if (!plainName || plainName.length > 40) return;
 
-    // 1. pull the raw text  2. turn Persian into Finglish  3. color the Latin
-    const cleanName = fixPersian(plainName);
-    const cleanMsg = fixPersian(msg);
+    const cleanMsg = hasRTL(msg) ? fixPersian(msg) : msg;
+    const cleanName = hasRTL(plainName) ? fixPersian(plainName) : plainName;
     if (!cleanName || !cleanMsg) return;
 
-    replaceArg(args, 1, c(nameColor(cleanName), cleanName) + ": ");
-    replaceArg(args, 2, c(msgColor(cleanMsg), cleanMsg));
+    let coloredName = c(nameColor(plainName), cleanName) + ": ";
+    const coloredMsg = c(msgColor(cleanMsg), cleanMsg);
+    // the game flips the whole line when the message is Persian, so flip the
+    // name tag too and it comes back out the right way
+    if (hasRTL(msg)) coloredName = coloredName.split("").reverse().join("");
+
+    replaceArg(args, 1, coloredName);
+    replaceArg(args, 2, coloredMsg);
   } catch (e) {}
 }
 
