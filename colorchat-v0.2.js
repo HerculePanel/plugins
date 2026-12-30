@@ -80,6 +80,23 @@ function c(color, text) {
 function hasRTL(s) {
   return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s || "");
 }
+
+// Persian/Arabic to Finglish, so the line stays left to right and tags work.
+const FINGLISH = {
+  "\u0622":"a","\u0627":"a","\u0628":"b","\u067e":"p","\u062a":"t","\u062b":"s",
+  "\u062c":"j","\u0686":"ch","\u062d":"h","\u062e":"kh","\u062f":"d","\u0630":"z",
+  "\u0631":"r","\u0632":"z","\u0698":"zh","\u0633":"s","\u0634":"sh","\u0635":"s",
+  "\u0636":"z","\u0637":"t","\u0638":"z","\u0639":"a","\u063a":"gh","\u0641":"f",
+  "\u0642":"gh","\u06a9":"k","\u0643":"k","\u06af":"g","\u0644":"l","\u0645":"m",
+  "\u0646":"n","\u0648":"o","\u0647":"h","\u06cc":"i","\u064a":"i","\u0621":"",
+  "\u0626":"y","\u0640":"","\u0651":"","\u064b":"","\u064c":"","\u064d":"",
+  "\u064e":"a","\u064f":"o","\u0650":"e","\u0652":""
+};
+function toFinglish(s) {
+  let out = "";
+  for (const ch of s) out += (ch in FINGLISH) ? FINGLISH[ch] : ch;
+  return out.replace(/ +/g, " ").trim();
+}
 // Chat rows use UPersian.RtlText. Its RtlFix reverses the whole line, which
 // turns </color> into <color/> and Western digits into Persian ones.
 // Reverse only the Persian words, then reverse the line, so tags and digits
@@ -109,8 +126,12 @@ function tryFormatChat(args, label) {
     const plainName = plain(name);
     if (!plainName || plainName.length > 40) return;
 
-    const coloredName = c(nameColor(plainName), plainName) + ": ";
-    const coloredMsg = msg.includes("<color") ? msg : c(msgColor(msg), msg);
+    // Persian/Arabic breaks the tags, so write it as Finglish first.
+    const showName = hasRTL(plainName) ? toFinglish(plainName) : plainName;
+    const showMsg = hasRTL(msg) ? toFinglish(msg) : msg;
+
+    const coloredName = c(nameColor(plainName), showName) + ": ";
+    const coloredMsg = showMsg.includes("<color") ? showMsg : c(msgColor(showMsg), showMsg);
 
     replaceArg(args, 1, coloredName);
     replaceArg(args, 2, coloredMsg);
@@ -294,23 +315,6 @@ function go() {
     console.log("[+] hooked String.Concat for joins/leaves");
   } catch (e) {
     console.log("[-] concat hook failed: " + e);
-  }
-
-  // chat rows are UPersian.RtlText; RtlFix reverses the string and breaks tags
-  try {
-    Interceptor.attach(mod.base.add(0x1A4F410), {
-      onEnter(args) { this.s = readStr(args[0]); },
-      onLeave(ret) {
-        try {
-          if (!this.s || this.s.indexOf("<color") < 0 || !hasRTL(this.s)) return;
-          const ns = makeString(rtlSafe(this.s));
-          if (ns) ret.replace(ns);
-        } catch (e) {}
-      }
-    });
-    console.log("[+] hooked UPersian.RtlFix");
-  } catch (e) {
-    console.log("[-] RtlFix hook failed: " + e);
   }
 
   // kills — display string only, names only
